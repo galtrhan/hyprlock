@@ -60,6 +60,10 @@ class CHyprlock {
     bool                       passwordCheckWaiting();
     std::optional<std::string> passwordLastFailReason();
 
+    float                      getBrokenLcdSeverity();
+    void                       increaseBrokenLcdSeverity(float amount);
+    void                       checkLidState();
+
     void                       renderOutput(const std::string& stringPort);
     void                       renderAllOutputs();
 
@@ -86,6 +90,11 @@ class CHyprlock {
 
     bool                             m_bImmediateRender   = false;
     bool                             m_screencopyRequired = false;
+
+    float                            m_fBrokenLcdSeverity = 0.f;
+    bool                             m_bLidWasOpen        = false;
+    bool                             m_bBrokenLidChecked  = false;
+    ASP<CTimer>                      m_pLidTimer;
 
     std::string                      m_sCurrentDesktop = "";
 

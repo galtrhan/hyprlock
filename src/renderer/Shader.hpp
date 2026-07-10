@@ -70,6 +70,10 @@ class CShader {
     GLint colorizeTint = -1;
     GLint boostA       = -1;
 
+    // broken lcd
+    GLint resolution = -1;
+    GLint severity   = -1;
+
     GLint getUniformLocation(const std::string&);
 
     void  destroy();

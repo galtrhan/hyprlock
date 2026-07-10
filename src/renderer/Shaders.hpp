@@ -594,3 +594,95 @@ void main() {
     gl_FragColor = pixColor;
 }
 )#";
+
+// Broken LCD post-processing effect
+inline const std::string FRAGBROKENLCD = R"#(
+precision highp float;
+varying vec2 v_texcoord;
+uniform sampler2D tex;
+uniform vec2 resolution;
+uniform float severity;
+uniform float time;
+
+float hash(vec2 p) {
+    return fract(sin(dot(p, vec2(12.9898, 78.233))) * 43758.5453);
+}
+
+float hash(float p) {
+    return fract(sin(p * 127.1) * 43758.5453);
+}
+
+void main() {
+    vec2 uv = v_texcoord;
+    vec2 pixel = uv * resolution;
+    float lineTime = time * 3.0;
+
+    // Block displacement - horizontal glitch bands
+    float blockY = floor(pixel.y / 12.0);
+    float blockRand = hash(vec2(blockY, floor(lineTime)));
+    float blockShift = 0.0;
+    if (blockRand > (1.0 - severity * 0.5))
+        blockShift = (hash(vec2(blockY, floor(lineTime * 2.0))) - 0.5) * severity * 60.0;
+    uv.x += blockShift / resolution.x;
+
+    // Large block displacement (fewer, bigger blocks)
+    float bigBlockY = floor(pixel.y / 60.0);
+    float bigBlockRand = hash(vec2(bigBlockY + 100.0, floor(lineTime * 0.7)));
+    float bigBlockShift = 0.0;
+    if (bigBlockRand > (1.0 - severity * 0.3))
+        bigBlockShift = (hash(vec2(bigBlockY, floor(lineTime * 1.3)) + 50.0) - 0.5) * severity * 120.0;
+    uv.x += bigBlockShift / resolution.x;
+
+    // RGB channel shift - chromatic aberration
+    float shift = severity * 6.0 / resolution.x;
+    float r = texture2D(tex, clamp(uv + vec2(shift, 0.0), 0.0, 1.0)).r;
+    float g = texture2D(tex, clamp(uv, 0.0, 1.0)).g;
+    float b = texture2D(tex, clamp(uv - vec2(shift, 0.0), 0.0, 1.0)).b;
+    vec3 color = vec3(r, g, b);
+
+    // Vertical colored lines - interference pattern
+    float linePhase = pixel.x * 0.05 + time * 15.0;
+    float line1 = sin(linePhase) * 0.5 + 0.5;
+    line1 = pow(line1, 12.0) * severity * 0.6;
+    float lineRandR = hash(vec2(floor(pixel.x * 0.3), 0.0));
+    float lineRandG = hash(vec2(floor(pixel.x * 0.3), 1.0));
+    float lineRandB = hash(vec2(floor(pixel.x * 0.3), 2.0));
+    color.r += line1 * lineRandR;
+    color.g += line1 * lineRandG;
+    color.b += line1 * lineRandB;
+
+    // Thinner secondary lines
+    float line2Phase = pixel.x * 0.8 + time * 8.0;
+    float line2 = sin(line2Phase) * 0.5 + 0.5;
+    line2 = pow(line2, 20.0) * severity * 0.3;
+    color.r += line2 * hash(vec2(floor(pixel.x), 10.0));
+    color.b += line2 * hash(vec2(floor(pixel.x), 11.0));
+
+    // Flickering - brightness pulsing
+    float flicker = 1.0 + (hash(vec2(floor(time * 19.0), 0.0)) - 0.5) * severity * 0.4;
+    // Occasional strong flicker
+    if (hash(vec2(floor(time * 7.0), 1.0)) > 0.85)
+        flicker *= 1.0 + severity * 0.3;
+    color *= flicker;
+
+    // Dead pixels - random bright/dark clusters
+    float deadCellSize = 3.0;
+    vec2 deadCell = floor(pixel / deadCellSize);
+    float deadRand = hash(deadCell + floor(time * 0.5));
+    float deadThreshold = severity * 0.02;
+    if (deadRand > 1.0 - deadThreshold) {
+        // Bright dead pixel
+        color = mix(color, vec3(0.9, 0.95, 1.0), severity * 0.8);
+    } else if (deadRand > 1.0 - deadThreshold * 2.0) {
+        // Dark dead pixel
+        color = mix(color, vec3(0.0), severity * 0.9);
+    }
+
+    // Scanline overlay (subtle horizontal lines)
+    float scanline = sin(pixel.y * 3.14159) * 0.5 + 0.5;
+    scanline = mix(1.0, scanline, severity * 0.15);
+    color *= scanline;
+
+    gl_FragColor = vec4(clamp(color, 0.0, 1.0), 1.0);
+}
+)#";

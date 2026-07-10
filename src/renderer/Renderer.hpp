@@ -36,6 +36,11 @@ class CRenderer {
     void renderTextureMix(const CBox& box, const CTexture& tex, const CTexture& tex2, float a = 1.0, float mixFactor = 0.0, int rounding = 0, std::optional<eTransform> tr = {});
     void blurFB(const CFramebuffer& outfb, SBlurParams params);
 
+    void renderBrokenLcd(const CSessionLockSurface& surf, GLint screenFb, float severity);
+
+    void            setBrokenLcdSeverity(float target);
+    float           getBrokenLcdSeverity();
+
     std::chrono::system_clock::time_point firstFullFrameTime;
 
     void                                  pushFb(GLint fb);
@@ -60,11 +65,16 @@ class CRenderer {
     CShader            blurPrepareShader;
     CShader            blurFinishShader;
     CShader            borderShader;
+    CShader            brokenLcdShader;
 
     Mat3x3             projMatrix = Mat3x3::identity();
     Mat3x3             projection;
 
     PHLANIMVAR<float>  opacity;
+
+    PHLANIMVAR<float>  brokenLcdSeverity;
+
+    CFramebuffer       brokenLcdFB;
 
     std::vector<GLint> boundFBs;
 };

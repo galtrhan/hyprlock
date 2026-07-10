@@ -91,11 +91,14 @@ static void displayFailTimeoutCallback(ASP<CTimer> self, void* data) {
 }
 
 void CAuth::enqueueFail(const std::string& failText, eAuthImplementations implType) {
-    static const auto FAILTIMEOUT = g_pConfigManager->getValue<Hyprlang::INT>("general:fail_timeout");
+    static const auto FAILTIMEOUT      = g_pConfigManager->getValue<Hyprlang::INT>("general:fail_timeout");
+    static const auto SEVERITYFAIL     = g_pConfigManager->getValue<Hyprlang::FLOAT>("general:broken_lcd_severity_fail");
 
     m_sCurrentFail.failText   = failText;
     m_sCurrentFail.failSource = implType;
     m_sCurrentFail.failedAttempts++;
+
+    g_pHyprlock->increaseBrokenLcdSeverity(*SEVERITYFAIL);
 
     Log::logger->log(Log::INFO, "Failed attempts: {}", m_sCurrentFail.failedAttempts);
 

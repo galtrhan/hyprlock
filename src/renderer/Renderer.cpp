@@ -195,7 +195,18 @@ CRenderer::CRenderer() {
     borderShader.gradientLerp          = glGetUniformLocation(prog, "gradientLerp");
     borderShader.alpha                 = glGetUniformLocation(prog, "alpha");
 
+    prog                              = createProgram(TEXVERTSRC, FRAGBROKENLCD);
+    brokenLcdShader.program           = prog;
+    brokenLcdShader.tex               = glGetUniformLocation(prog, "tex");
+    brokenLcdShader.proj              = glGetUniformLocation(prog, "proj");
+    brokenLcdShader.posAttrib         = glGetAttribLocation(prog, "pos");
+    brokenLcdShader.texAttrib         = glGetAttribLocation(prog, "texcoord");
+    brokenLcdShader.resolution        = glGetUniformLocation(prog, "resolution");
+    brokenLcdShader.severity          = glGetUniformLocation(prog, "severity");
+    brokenLcdShader.time              = glGetUniformLocation(prog, "time");
+
     g_pAnimationManager->createAnimation(0.f, opacity, g_pConfigManager->m_AnimationTree.getConfig("fadeIn"));
+    g_pAnimationManager->createAnimation(0.f, brokenLcdSeverity, g_pConfigManager->m_AnimationTree.getConfig("brokenLcd"));
 }
 
 //
@@ -207,7 +218,20 @@ CRenderer::SRenderFeedback CRenderer::renderLock(const CSessionLockSurface& surf
 
     GLint fb = 0;
     glGetIntegerv(GL_DRAW_FRAMEBUFFER_BINDING, &fb);
-    pushFb(fb);
+
+    const float SEVERITY = brokenLcdSeverity->value();
+    const bool  NEEDSLCD = SEVERITY > 0.001f;
+
+    if (NEEDSLCD) {
+        if (!brokenLcdFB.isAllocated() || brokenLcdFB.m_vSize.x != surf.size.x || brokenLcdFB.m_vSize.y != surf.size.y) {
+            brokenLcdFB.destroyBuffer();
+            brokenLcdFB.alloc(surf.size.x, surf.size.y);
+        }
+        brokenLcdFB.bind();
+        glViewport(0, 0, surf.size.x, surf.size.y);
+    } else {
+        pushFb(fb);
+    }
 
     glClearColor(0.0, 0.0, 0.0, 0.0);
     glClear(GL_COLOR_BUFFER_BIT);
@@ -224,7 +248,52 @@ CRenderer::SRenderFeedback CRenderer::renderLock(const CSessionLockSurface& surf
 
     glDisable(GL_BLEND);
 
+    if (NEEDSLCD) {
+        renderBrokenLcd(surf, fb, SEVERITY);
+    }
+
     return feedback;
+}
+
+void CRenderer::renderBrokenLcd(const CSessionLockSurface& surf, GLint screenFb, float severity) {
+    glBindFramebuffer(GL_DRAW_FRAMEBUFFER, screenFb);
+
+    glViewport(0, 0, surf.size.x, surf.size.y);
+    glDisable(GL_BLEND);
+    glDisable(GL_STENCIL_TEST);
+
+    CBox box{0, 0, surf.size.x, surf.size.y};
+    box.round();
+    Mat3x3 matrix   = projMatrix.projectBox(box, HYPRUTILS_TRANSFORM_NORMAL, 0);
+    Mat3x3 glMatrix = projection.copy().multiply(matrix);
+
+    glActiveTexture(GL_TEXTURE0);
+    glBindTexture(brokenLcdFB.m_cTex.m_iTarget, brokenLcdFB.m_cTex.m_iTexID);
+    glTexParameteri(brokenLcdFB.m_cTex.m_iTarget, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+    glTexParameteri(brokenLcdFB.m_cTex.m_iTarget, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+
+    glUseProgram(brokenLcdShader.program);
+
+    glUniformMatrix3fv(brokenLcdShader.proj, 1, GL_TRUE, glMatrix.getMatrix().data());
+    glUniform1i(brokenLcdShader.tex, 0);
+    glUniform2f(brokenLcdShader.resolution, (float)surf.size.x, (float)surf.size.y);
+    glUniform1f(brokenLcdShader.severity, severity);
+    glUniform1f(brokenLcdShader.time, (float)std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count());
+
+    glVertexAttribPointer(brokenLcdShader.posAttrib, 2, GL_FLOAT, GL_FALSE, 0, fullVerts);
+    glVertexAttribPointer(brokenLcdShader.texAttrib, 2, GL_FLOAT, GL_FALSE, 0, fullVerts);
+
+    glEnableVertexAttribArray(brokenLcdShader.posAttrib);
+    glEnableVertexAttribArray(brokenLcdShader.texAttrib);
+
+    glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
+
+    glDisableVertexAttribArray(brokenLcdShader.posAttrib);
+    glDisableVertexAttribArray(brokenLcdShader.texAttrib);
+
+    glBindTexture(brokenLcdFB.m_cTex.m_iTarget, 0);
+
+    glEnable(GL_BLEND);
 }
 
 void CRenderer::renderRect(const CBox& box, const CHyprColor& col, int rounding) {
@@ -615,4 +684,12 @@ void CRenderer::startFadeOut(bool unlock) {
 
 void CRenderer::warpOpacity(float newOpacity) {
     opacity->setValueAndWarp(newOpacity);
+}
+
+void CRenderer::setBrokenLcdSeverity(float target) {
+    *brokenLcdSeverity = std::clamp(target, 0.f, 1.f);
+}
+
+float CRenderer::getBrokenLcdSeverity() {
+    return brokenLcdSeverity->value();
 }
