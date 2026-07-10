@@ -23,6 +23,7 @@
 #include <sdbus-c++/sdbus-c++.h>
 #include <hyprutils/os/Process.hpp>
 #include <malloc.h>
+#include <fstream>
 
 using namespace Hyprutils::OS;
 
@@ -446,6 +447,12 @@ void CHyprlock::run() {
             m_sLoopState.timerCV.wait_for(lk, std::chrono::milliseconds((int)least + 1), [this] { return m_sLoopState.timerEvent; });
             m_sLoopState.timerEvent = false;
 
+            // heartbeat debug
+            {
+                std::ofstream dbg("/tmp/hyprlock-debug.log", std::ios::app);
+                dbg << "timer_tick\n";
+            }
+
             // notify main
             std::lock_guard<std::mutex> lg2(m_sLoopState.eventLoopMutex);
             Log::logger->log(Log::TRACE, "timer thread firing");
@@ -456,6 +463,15 @@ void CHyprlock::run() {
 
     m_sLoopState.event = true; // let it process once
     g_pRenderer->startFadeIn();
+
+    // Start lid monitoring timer if enabled
+    static const auto BROKENLCDLID = g_pConfigManager->getValue<Hyprlang::INT>("general:broken_lcd_lid");
+    if (*BROKENLCDLID) {
+        checkLidState();
+        m_pLidTimer = addTimer(std::chrono::milliseconds(500), [](ASP<CTimer> self, void* data) {
+            g_pHyprlock->checkLidState();
+        }, nullptr, true);
+    }
 
     while (!m_bTerminate) {
         std::unique_lock lk(m_sLoopState.eventRequestMutex);
@@ -518,6 +534,8 @@ void CHyprlock::run() {
 
 void CHyprlock::fadeOutAndUnlock() {
     m_fadeOutOrTerminate = true;
+    m_fBrokenLcdSeverity = 0.f;
+    g_pRenderer->setBrokenLcdSeverity(0.f);
 
     if (!m_sLockState.locked) {
         Log::logger->log(Log::WARN, "Unlock called, but not locked yet. This can happen when dpms is off during the grace period.");
@@ -548,6 +566,109 @@ void CHyprlock::clearPasswordBuffer() {
     m_sPasswordState.passBuffer = "";
 
     renderAllOutputs();
+}
+
+float CHyprlock::getBrokenLcdSeverity() {
+    return g_pRenderer->getBrokenLcdSeverity();
+}
+
+void CHyprlock::increaseBrokenLcdSeverity(float amount) {
+    static const auto BROKENLCD = g_pConfigManager->getValue<Hyprlang::INT>("general:broken_lcd");
+    if (!*BROKENLCD)
+        return;
+
+    if (m_fBrokenLcdSeverity <= 0.f)
+        return;
+
+    m_fBrokenLcdSeverity = std::min(m_fBrokenLcdSeverity + amount, 1.f);
+    g_pRenderer->setBrokenLcdSeverity(m_fBrokenLcdSeverity);
+}
+
+static bool readLidState() {
+    // Try the most common paths
+    static const char* paths[] = {
+        "/sys/class/acpi/button/lid/LID/state",
+        "/sys/class/button/lid0/state",
+        "/proc/acpi/button/lid/LID/state",
+    };
+
+    for (auto& path : paths) {
+        std::ifstream f(path);
+        if (f.is_open()) {
+            // Read full line and check for "open" — /proc format is "state:      open"
+            std::string line;
+            std::getline(f, line);
+            bool isOpen = line.find("open") != std::string::npos;
+            {
+                std::ofstream dbg("/tmp/hyprlock-debug.log", std::ios::app);
+                dbg << "readLidState: path=" << path << " line='" << line << "' isOpen=" << isOpen << "\n";
+            }
+            return isOpen;
+        }
+    }
+
+    Log::logger->log(Log::WARN, "Could not find lid state file, broken_lcd_lid will not work");
+    return false;
+}
+
+void CHyprlock::checkLidState() {
+    static const auto BROKENLCD    = g_pConfigManager->getValue<Hyprlang::INT>("general:broken_lcd");
+    static const auto BROKENLCDLID = g_pConfigManager->getValue<Hyprlang::INT>("general:broken_lcd_lid");
+    static const auto STARTSEV     = g_pConfigManager->getValue<Hyprlang::FLOAT>("general:broken_lcd_start_severity");
+
+    if (!*BROKENLCD || !*BROKENLCDLID)
+        return;
+
+    bool lidOpen = readLidState();
+
+    {
+        std::ofstream dbg("/tmp/hyprlock-debug.log", std::ios::app);
+        dbg << "checkLidState: lidOpen=" << lidOpen << " checked=" << m_bBrokenLidChecked << " wasOpen=" << m_bLidWasOpen << " severity=" << m_fBrokenLcdSeverity << "\n";
+    }
+
+    if (!m_bBrokenLidChecked) {
+        m_bBrokenLidChecked = true;
+
+        // If lid is closed on startup, this was triggered by lid close via hypridle's before_sleep_cmd.
+        // Activate the effect immediately — by the time the lid opens, it's ready.
+        if (!lidOpen) {
+            Log::logger->log(Log::INFO, "Lid closed on startup, activating broken LCD effect");
+            m_fBrokenLcdSeverity = *STARTSEV;
+            g_pRenderer->setBrokenLcdSeverity(*STARTSEV);
+        }
+
+        // If lid is open but a previous instance left a marker, activate too
+        if (lidOpen) {
+            std::ifstream marker("/tmp/hyprlock-lid-was-closed");
+            if (marker.is_open()) {
+                std::remove("/tmp/hyprlock-lid-was-closed");
+                Log::logger->log(Log::INFO, "Lid was closed before restart, activating broken LCD effect");
+                m_fBrokenLcdSeverity = *STARTSEV;
+                g_pRenderer->setBrokenLcdSeverity(*STARTSEV);
+            }
+        }
+
+        m_bLidWasOpen = lidOpen;
+        return;
+    }
+
+    if (lidOpen && !m_bLidWasOpen) {
+        std::ofstream dbg("/tmp/hyprlock-debug.log", std::ios::app);
+        dbg << "TRANSITION: lid opened!\n";
+        Log::logger->log(Log::INFO, "Lid opened, activating broken LCD effect");
+        m_fBrokenLcdSeverity = *STARTSEV;
+        g_pRenderer->setBrokenLcdSeverity(*STARTSEV);
+        renderAllOutputs();
+    } else if (!lidOpen && m_bLidWasOpen) {
+        std::ofstream dbg("/tmp/hyprlock-debug.log", std::ios::app);
+        dbg << "TRANSITION: lid closed!\n";
+        Log::logger->log(Log::INFO, "Lid closed, resetting broken LCD effect");
+        m_fBrokenLcdSeverity = 0.f;
+        g_pRenderer->setBrokenLcdSeverity(0.f);
+        renderAllOutputs();
+    }
+
+    m_bLidWasOpen = lidOpen;
 }
 
 void CHyprlock::renderOutput(const std::string& stringPort) {
@@ -694,8 +815,12 @@ void CHyprlock::handleKeySym(xkb_keysym_t sym, bool composed) {
         int  len     = (composed) ? xkb_compose_state_get_utf8(g_pSeatManager->m_pXKBComposeState, buf, sizeof(buf)) /* nullbyte */ + 1 :
                                     xkb_keysym_to_utf8(SYM, buf, sizeof(buf)) /* already includes a nullbyte */;
 
-        if (len > 1)
+        if (len > 1) {
             m_sPasswordState.passBuffer += std::string{buf, len - 1};
+
+            static const auto SEVERITYINC = g_pConfigManager->getValue<Hyprlang::FLOAT>("general:broken_lcd_severity_inc");
+            increaseBrokenLcdSeverity(*SEVERITYINC);
+        }
     }
 }
 

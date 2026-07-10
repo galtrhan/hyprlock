@@ -247,6 +247,11 @@ void CConfigManager::init() {
     m_config.addConfigValue("general:fractional_scaling", Hyprlang::INT{2});
     m_config.addConfigValue("general:screencopy_mode", Hyprlang::INT{0});
     m_config.addConfigValue("general:fail_timeout", Hyprlang::INT{2000});
+    m_config.addConfigValue("general:broken_lcd", Hyprlang::INT{0});
+    m_config.addConfigValue("general:broken_lcd_severity_inc", Hyprlang::FLOAT{0.03});
+    m_config.addConfigValue("general:broken_lcd_severity_fail", Hyprlang::FLOAT{0.15});
+    m_config.addConfigValue("general:broken_lcd_lid", Hyprlang::INT{0});
+    m_config.addConfigValue("general:broken_lcd_start_severity", Hyprlang::FLOAT{0.7});
 
     m_config.addConfigValue("auth:pam:enabled", Hyprlang::INT{1});
     m_config.addConfigValue("auth:pam:module", Hyprlang::STRING{"hyprlock"});
@@ -378,9 +383,13 @@ void CConfigManager::init() {
     m_AnimationTree.createNode("fadeIn", "fade");
     m_AnimationTree.createNode("fadeOut", "fade");
 
+    // broken lcd
+    m_AnimationTree.createNode("brokenLcd", "global");
+
     // set config for root node
     m_AnimationTree.setConfigForNode("global", 1, 8.f, "default");
     m_AnimationTree.setConfigForNode("inputFieldColors", 1, 8.f, "linear");
+    m_AnimationTree.setConfigForNode("brokenLcd", 1, 2.f, "default");
 
     m_config.commence();
 
