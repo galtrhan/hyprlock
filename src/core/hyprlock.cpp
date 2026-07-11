@@ -788,6 +788,18 @@ void CHyprlock::handleKeySym(xkb_keysym_t sym, bool composed) {
         Log::logger->log(Log::INFO, "Clearing password buffer");
 
         m_sPasswordState.passBuffer = "";
+    } else if (m_bCtrl && SYM == XKB_KEY_d) {
+        static const auto STARTSEV = g_pConfigManager->getValue<Hyprlang::FLOAT>("general:broken_lcd_start_severity");
+
+        if (m_fBrokenLcdSeverity > 0.f) {
+            Log::logger->log(Log::INFO, "CTRL+D: disabling broken LCD effect");
+            m_fBrokenLcdSeverity = 0.f;
+            g_pRenderer->setBrokenLcdSeverity(0.f);
+        } else {
+            Log::logger->log(Log::INFO, "CTRL+D: enabling broken LCD effect");
+            m_fBrokenLcdSeverity = *STARTSEV;
+            g_pRenderer->setBrokenLcdSeverity(*STARTSEV);
+        }
     } else if (SYM == XKB_KEY_Return || SYM == XKB_KEY_KP_Enter) {
         Log::logger->log(Log::INFO, "Authenticating");
 
